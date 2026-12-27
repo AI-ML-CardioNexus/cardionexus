@@ -9,6 +9,10 @@ from pydantic import BaseModel, ConfigDict
 
 from cardionexus import rag_embeddings, rag_retrieval
 from cardionexus.agent_knowledge import select_verified_faq_passages
+from cardionexus.gemini_public import (
+    PUBLIC_EVIDENCE,
+    select_public_passages,
+)
 
 API_BASE_URL = os.getenv(
     "CARDIONEXUS_API_BASE_URL",
@@ -384,7 +388,12 @@ def search_research_article(
 
 @mcp.tool()
 def get_verified_article_faq(
-    topic: Literal["macro_f1_rationale"],
+    topic: Literal[
+        "macro_f1_rationale",
+        "limitations",
+        "cross_validation",
+        "confidence_intervals",
+    ],
 ) -> dict[str, Any]:
     """Retrieve reviewed evidence for a verified methodology topic."""
 
@@ -392,10 +401,16 @@ def get_verified_article_faq(
         rag_retrieval.RAG_DIR / "knowledge.jsonl"
     )
 
-    passages = select_verified_faq_passages(
-        topic,
-        records,
-    )
+    if topic in PUBLIC_EVIDENCE:
+        passages = select_public_passages(
+            topic,
+            records,
+        )
+    else:
+        passages = select_verified_faq_passages(
+            topic,
+            records,
+        )
 
     return {
         "source": "research_article",

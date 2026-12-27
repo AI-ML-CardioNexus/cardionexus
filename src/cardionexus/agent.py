@@ -25,6 +25,22 @@ from cardionexus.agent_knowledge import (
     render_verified_faq_answer,
     resolve_article_faq,
 )
+from cardionexus.gemini_chat import GeminiChatClient
+from cardionexus.gemini_demo import (
+    PUBLIC_AGGREGATE_TOOLS,
+    prepare_public_article_context,
+    project_public_tool_result,
+)
+from cardionexus.gemini_provider import (
+    GEMINI_MODEL,
+    GeminiInferenceError,
+    generate_gemini_text,
+)
+from cardionexus.gemini_public import (
+    PUBLIC_EVIDENCE,
+    build_public_prompt,
+    resolve_public_topic,
+)
 
 OLLAMA_URL = os.getenv(
     "CARDIONEXUS_OLLAMA_URL",
@@ -1360,8 +1376,15 @@ async def run_agent(
     model: str = DEFAULT_MODEL,
     *,
     history: list[dict[str, str]] | None = None,
+    public_demo: bool = False,
 ):
     """Answer general and research questions."""
+
+    if (
+        public_demo
+        and os.getenv("CARDIONEXUS_GEMINI_PUBLIC_MODE") != "1"
+    ):
+        raise ValueError("Gemini public mode is disabled.")
 
     if not question.strip():
         raise ValueError("Question cannot be empty.")
@@ -1405,7 +1428,18 @@ async def run_agent(
         )
     )
 
-    faq_topic = resolve_article_faq(question)
+    public_topic = None
+
+    if (
+        public_demo
+        and os.getenv("CARDIONEXUS_GEMINI_PUBLIC_ARTICLE") == "1"
+    ):
+        public_topic = resolve_public_topic(
+            question,
+            history,
+        )
+
+    faq_topic = resolve_article_faq(question) or public_topic
 
     if benchmark_plan is not None:
 
@@ -1435,10 +1469,14 @@ async def run_agent(
 
         # Initialize Ollama only when LLM inference is necessary.
 
-        client = AsyncClient(
-            host=OLLAMA_URL,
-            timeout=180.0,
-        )
+        if public_demo:
+            model = GEMINI_MODEL
+            client = GeminiChatClient()
+        else:
+            client = AsyncClient(
+                host=OLLAMA_URL,
+                timeout=180.0,
+            )
 
         classification = await classify_intent(
             client,
@@ -1582,10 +1620,49 @@ async def run_agent(
                     "Unexpected verified methodology result."
                 )
 
-            answer = render_verified_faq_answer(
-                faq_topic,
-                data["passages"],
-            )
+            response_model = model
+
+            if public_topic is not None:
+
+                public_prompt = build_public_prompt(
+                    public_topic,
+                    data["passages"],
+                )
+
+                try:
+                    generated = await generate_gemini_text(
+                        public_prompt,
+                    )
+
+                    answer = generated.text
+                    response_model = generated.model
+
+                    print(
+                        "Gemini public article inference:",
+                        {
+                            "model": generated.model,
+                            "prompt_tokens": generated.prompt_tokens,
+                            "output_tokens": generated.output_tokens,
+                        },
+                        flush=True,
+                    )
+
+                except GeminiInferenceError:
+
+                    print(
+                        "Gemini unavailable; using verified summary.",
+                        flush=True,
+                    )
+
+                    answer = PUBLIC_EVIDENCE[public_topic]["summary"]
+                    response_model = "verified-source"
+
+            else:
+
+                answer = render_verified_faq_answer(
+                    faq_topic,
+                    data["passages"],
+                )
 
             executed_tools.append({
                 "tool": FAQ_TOOL,
@@ -1599,7 +1676,7 @@ async def run_agent(
                     answer,
                     executed_tools,
                 ),
-                "model": model,
+                "model": response_model,
                 "tool_calls": executed_tools,
             }
 
@@ -1607,6 +1684,13 @@ async def run_agent(
             discovered_tools.tools,
             intent,
         )
+
+        if public_demo:
+            selected_tools = [
+                tool for tool in selected_tools
+                if tool.name in PUBLIC_AGGREGATE_TOOLS
+                or tool.name == RAG_TOOL
+            ]
 
         tools = convert_mcp_tools(selected_tools)
 
@@ -1765,9 +1849,14 @@ async def run_agent(
                 flush=True,
             )
 
-            article_context = prepare_article_context(data)
+            if public_demo:
+                article_context = prepare_public_article_context(
+                    data
+                )
+            else:
+                article_context = prepare_article_context(data)
 
-            if intent == "article":
+            if intent == "article" and not public_demo:
                 article_context = {
                     "passages": [
                         {
@@ -2033,7 +2122,13 @@ async def run_agent(
                         for item in result.content
                     ]
 
-                if (
+                if public_demo:
+                    evidence = project_public_tool_result(
+                        name,
+                        data,
+                    )
+
+                elif (
                     intent == "hybrid"
                     and name == "get_model_benchmark"
                 ):
