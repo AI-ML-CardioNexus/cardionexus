@@ -104,3 +104,12 @@ Ollama remains responsible for local article embeddings and
 private language-model inference.
 
 Public research mode does not mean unauthenticated internet access.
+
+## Kubernetes Deployment
+
+CardioNexus supports local container orchestration using Kubernetes
+and kind, including rolling updates, persistent PostgreSQL storage,
+horizontal scaling, and automatic pod replacement.
+
+See the [Kubernetes deployment guide](deploy/kubernetes/README.md)
+for setup instructions, integration tests, and deployment limitations.

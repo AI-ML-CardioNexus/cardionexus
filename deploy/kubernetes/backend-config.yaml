@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backend-config
+  namespace: cardionexus
+data:
+  CARDIONEXUS_DATABASE_HOST: "postgres"
+  CARDIONEXUS_DATABASE_PORT: "5432"
+  CARDIONEXUS_DATABASE_NAME: "cardionexus"
+  CARDIONEXUS_DATABASE_USER: "cardionexus"
+
+  CARDIONEXUS_API_BASE_URL: "http://127.0.0.1:8000"
+  CARDIONEXUS_OLLAMA_URL: "http://host.docker.internal:11434"
+  CARDIONEXUS_RAG_DIR: "/app/data/rag"
+
+  CARDIONEXUS_GEMINI_PUBLIC_MODE: "0"
