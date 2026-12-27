@@ -433,3 +433,54 @@ def test_fast_path_preserves_conversation_context():
     )
 
     assert result is None
+
+@pytest.mark.parametrize("done_reason", ["stop", "length"])
+def test_compact_article_generation(mock_agent, done_reason):
+    """Verify generation budget and preserve source evidence."""
+
+    article = make_article_result()
+
+    response = make_response(
+        content="Macro F1 weights each class equally."
+    )
+
+    response.done_reason = done_reason
+
+    session, chat = mock_agent(
+        intent="article",
+        responses=[response],
+        article_result=article,
+    )
+
+    result = asyncio.run(
+        agent.run_agent(
+            "How was macro F1 defined in our study?"
+        )
+    )
+
+    assert session.call_tool.await_count == 1
+    assert chat.await_count == 1
+
+    arguments = chat.await_args.kwargs
+
+    assert arguments["options"]["num_predict"] == 192
+
+    prompt = arguments["messages"][-1]["content"]
+
+    assert article["passages"][0]["text"] in prompt
+
+    assert "knowledge-6-1" not in prompt
+    assert "test-version" not in prompt
+
+    assert result["tool_calls"][0]["result"] == article
+
+    assert "cardionexus_article.pdf" in result["answer"]
+    assert "test-version" in result["answer"]
+
+    if done_reason == "length":
+        assert (
+            "\n\n*The response reached its length limit."
+            in result["answer"]
+        )
+    else:
+        assert "response reached its length limit" not in result["answer"]
