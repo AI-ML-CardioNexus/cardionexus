@@ -484,3 +484,112 @@ def test_compact_article_generation(mock_agent, done_reason):
         )
     else:
         assert "response reached its length limit" not in result["answer"]
+
+
+def test_public_hybrid_evidence(
+    mock_agent,
+    monkeypatch,
+    tmp_path,
+):
+    """Verify the public agent receives approved evidence."""
+
+    import hashlib
+    import json
+
+    from cardionexus import rag_retrieval
+
+    monkeypatch.setenv(
+        "CARDIONEXUS_GEMINI_PUBLIC_MODE", "1"
+    )
+
+    monkeypatch.delenv(
+        "CARDIONEXUS_GEMINI_PUBLIC_ARTICLE",
+        raising=False,
+    )
+
+    article = make_article_result()
+
+    corpus = (
+        json.dumps(article["passages"][0]) + "\n"
+    ).encode("utf-8")
+
+    (tmp_path / "knowledge.jsonl").write_bytes(corpus)
+
+    monkeypatch.setattr(
+        rag_retrieval,
+        "RAG_DIR",
+        tmp_path,
+    )
+
+    monkeypatch.setenv(
+        "CARDIONEXUS_GEMINI_APPROVED_CORPUS_SHA256",
+        hashlib.sha256(corpus).hexdigest(),
+    )
+
+    session, chat = mock_agent(
+        intent="hybrid",
+        responses=[
+            make_response(
+                calls=[
+                    (
+                        "get_model_benchmark",
+                        {"metric": "macro_f1"},
+                    )
+                ],
+            ),
+            make_response(
+                content="Macro F1 weights classes equally."
+            ),
+        ],
+        article_result=article,
+    )
+
+    monkeypatch.setattr(
+        agent,
+        "GeminiChatClient",
+        lambda: SimpleNamespace(chat=chat),
+    )
+
+    result = asyncio.run(
+        agent.run_agent(
+            "Compare the models and explain "
+            "our evaluation methodology.",
+            public_demo=True,
+        )
+    )
+
+    assert result["model"] == "gemini-3.1-flash-lite"
+
+    assert session.call_tool.await_count == 2
+    assert chat.await_count == 2
+
+    messages = chat.await_args.kwargs["messages"]
+
+    tool_message = next(
+        message
+        for message in messages
+        if isinstance(message, dict)
+        and message["role"] == "tool"
+    )
+
+    evidence = json.loads(tool_message["content"])
+
+    assert evidence["results"][0]["model"] == "cnn"
+
+    assert evidence["results"][0]["macro_f1"] == (
+        0.6155104449969058
+    )
+
+    assert evidence["best_configurations"] == [
+        {"model": "cnn", "stage": "S3"}
+    ]
+
+    tools = chat.await_args.kwargs["tools"]
+
+    names = {
+        tool["function"]["name"]
+        for tool in tools
+    }
+
+    assert "get_model_benchmark" in names
+    assert "get_research_artifacts" not in names

@@ -75,3 +75,32 @@ Artifact-dependent tests remain in the full local suite.
   rate limiting, backup, and security controls.
 - Do not run docker compose down -v unless you intend
   to permanently remove the database volume.
+
+## Hybrid LLM Inference
+
+The Research Copilot supports two inference modes:
+
+| Mode | Provider | Conversation storage |
+|---|---|---|
+| Private | Local Qwen3 4B through Ollama | PostgreSQL |
+| Public research | Gemini 3.1 Flash-Lite | Temporary session |
+
+Public research mode requires explicit consent and permits
+approved aggregate research data and verified article passages.
+
+Raw ECG signals, individual prediction tools, private conversation
+history, and credentials must not be transmitted to Gemini.
+
+Optional backend environment variables:
+
+- CARDIONEXUS_GEMINI_PUBLIC_MODE
+- CARDIONEXUS_GEMINI_API_KEY
+- CARDIONEXUS_GEMINI_APPROVED_CORPUS_SHA256
+
+Gemini is disabled by default. Enable it only after reviewing
+the approved research corpus and the provider's data-use terms.
+
+Ollama remains responsible for local article embeddings and
+private language-model inference.
+
+Public research mode does not mean unauthenticated internet access.

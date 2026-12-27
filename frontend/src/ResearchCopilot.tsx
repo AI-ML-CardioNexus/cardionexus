@@ -144,7 +144,21 @@ export default function ResearchCopilot({
 
   const [question, setQuestion] = useState("");
 
-  const [turns, setTurns] = useState<ChatTurn[]>([]);
+  const [privateTurns, setPrivateTurns] =
+    useState<ChatTurn[]>([]);
+
+  const [publicTurns, setPublicTurns] =
+    useState<ChatTurn[]>([]);
+
+  const [publicMode, setPublicMode] = useState(false);
+
+  const [publicConsent, setPublicConsent] =
+    useState(false);
+
+  const turns = publicMode ? publicTurns : privateTurns;
+
+  const setTurns =
+    publicMode ? setPublicTurns : setPrivateTurns;
 
   const [initialCredentials] = useState(
     () => persistent ? readCredentials() : null
@@ -170,7 +184,27 @@ export default function ResearchCopilot({
     useState(false);
 
   const loading = restoring || operation !== "idle";
-  const chatDisabled = loading || needsRestore;
+  const chatDisabled =
+    loading ||
+    (!publicMode && needsRestore) ||
+    (publicMode && !publicConsent);
+
+  function switchMode(enabled: boolean) {
+
+    if (loading || enabled === publicMode) {
+      return;
+    }
+
+    setPublicTurns([]);
+    setPublicConsent(false);
+    setQuestion("");
+    setNotice(
+      !enabled && needsRestore
+        ? "Refresh the page to reload the saved conversation."
+        : ""
+    );
+    setPublicMode(enabled);
+  }
 
 
   useEffect(() => {
@@ -188,7 +222,7 @@ export default function ResearchCopilot({
           return;
         }
 
-        setTurns(restoreTurns(history));
+        setPrivateTurns(restoreTurns(history));
         setNextPosition(history.next_position);
         setNeedsRestore(false);
 
@@ -260,7 +294,7 @@ export default function ResearchCopilot({
 
       let data: AgentResponse;
 
-      if (persistent) {
+      if (persistent && !publicMode) {
 
         let activeCredentials = credentials;
         let position = nextPosition;
@@ -301,7 +335,9 @@ export default function ResearchCopilot({
       } else {
 
         const response = await fetch(
-          `${API_BASE_URL}/api/agent/chat`,
+          `${API_BASE_URL}/api/agent/${
+            publicMode ? "public-chat" : "chat"
+          }`,
           {
             method: "POST",
             headers: {
@@ -310,6 +346,9 @@ export default function ResearchCopilot({
             body: JSON.stringify({
               question: trimmed,
               ...(history.length > 0 ? { history } : {}),
+              ...(publicMode
+                ? { public_data_consent: publicConsent }
+                : {}),
             }),
           }
         );
@@ -363,6 +402,7 @@ export default function ResearchCopilot({
 
       if (
         persistent &&
+        !publicMode &&
         error instanceof ConversationApiError &&
         [401, 404, 409].includes(error.status)
       ) {
@@ -388,7 +428,7 @@ export default function ResearchCopilot({
       return;
     }
 
-    if (persistent && credentials) {
+    if (persistent && credentials && !publicMode) {
 
       if (!window.confirm(
         "Permanently delete this conversation and its saved messages?"
@@ -434,7 +474,11 @@ export default function ResearchCopilot({
 
     setTurns([]);
     setQuestion("");
-    setNeedsRestore(false);
+
+    if (!publicMode) {
+      setNeedsRestore(false);
+    }
+
     setNotice("");
 
   }
@@ -469,11 +513,73 @@ export default function ResearchCopilot({
         </div>
 
         <span className="copilot-model">
-          Qwen3 4B · Local LLM
+          {publicMode
+            ? "Gemini 3.1 Flash-Lite · Cloud"
+            : "Qwen3 4B · Local LLM"}
         </span>
 
       </header>
 
+      <div className="copilot-mode-control">
+
+        <label htmlFor="research-mode">
+          Research mode
+        </label>
+
+        <select
+          id="research-mode"
+          value={publicMode ? "public" : "private"}
+          disabled={loading}
+          onChange={event =>
+            switchMode(event.target.value === "public")
+          }
+        >
+          <option value="private">
+            Qwen3 4B (Private)
+          </option>
+          <option value="public">
+            Gemini Flash-Lite (Public research)
+          </option>
+        </select>
+
+      </div>
+
+      {publicMode && (
+
+        <div className="copilot-public-notice">
+
+          <strong>Public research mode</strong>
+
+          <p>
+            Questions, public conversation history, and
+            approved research evidence may be sent to
+            Google's Gemini API. Submitted content may
+            be reviewed or used to improve services.
+            Do not enter personal, patient, or
+            confidential information.
+          </p>
+
+          <label>
+            <input
+              type="checkbox"
+              checked={publicConsent}
+              disabled={loading}
+              onChange={event =>
+                setPublicConsent(event.target.checked)
+              }
+            />
+            I agree to send public research information
+            to Gemini.
+          </label>
+
+          <p>
+            This session is separate from your saved
+            private conversation and is not persisted.
+          </p>
+
+        </div>
+
+      )}
 
       {turns.length === 0 && !restoring && (
 
@@ -483,7 +589,13 @@ export default function ResearchCopilot({
 
           <div className="copilot-suggestions">
 
-            {SUGGESTED_QUESTIONS.map(text => (
+            {(publicMode
+              ? [
+                  ...SUGGESTED_QUESTIONS.slice(0, 3),
+                  "What are the limitations of our research?",
+                ]
+              : SUGGESTED_QUESTIONS
+            ).map(text => (
 
               <button
                 key={text}
@@ -679,7 +791,11 @@ export default function ResearchCopilot({
             type="button"
             className="copilot-clear"
             onClick={() => void clearConversation()}
-            disabled={loading || (turns.length === 0 && !credentials)}
+            disabled={
+              loading ||
+              (turns.length === 0 &&
+                (publicMode || !credentials))
+            }
           >
             Clear conversation
           </button>

@@ -2,6 +2,8 @@
 
 import asyncio
 import logging
+import os
+import re
 from dataclasses import replace
 from datetime import UTC, datetime
 from time import perf_counter
@@ -113,6 +115,24 @@ class ChatRequest(BaseModel):
         return value
 
 
+class PublicChatRequest(ChatRequest):
+    """Explicitly approved public research conversation."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    public_data_consent: bool = Field(strict=True)
+
+    @field_validator("public_data_consent")
+    @classmethod
+    def validate_consent(cls, value: bool) -> bool:
+        if not value:
+            raise ValueError(
+                "Public data consent is required."
+            )
+
+        return value
+
+
 class ToolEvidence(BaseModel):
     """Evidence retrieved through an MCP tool."""
 
@@ -181,13 +201,21 @@ def ensure_agent_available() -> None:
 async def execute_chat(
     question: str,
     history: list[dict[str, str]],
+    *,
+    public_demo: bool = False,
 ) -> ChatResponse:
     """Execute the shared research agent."""
 
     try:
         async with asyncio.timeout(REQUEST_TIMEOUT):
 
-            if history:
+            if public_demo:
+                result = await run_agent(
+                    question=question,
+                    history=history,
+                    public_demo=True,
+                )
+            elif history:
                 result = await run_agent(
                     question=question,
                     history=history,
@@ -378,6 +406,70 @@ async def chat(request: ChatRequest):
                 for message in request.history
             ],
         )
+
+
+
+
+PUBLIC_PRIVATE_MARKERS = re.compile(
+    r"[A-Z0-9._%+-]+@[A-Z0-9.-]+[.][A-Z]{2,}"
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+    r"|AIza[A-Za-z0-9_-]{20,}"
+    r"|(?:password|api[_ -]?key|access[_ -]?token)"
+    r"\\s*[:=]\\s*\\S+",
+    re.IGNORECASE,
+)
+
+
+@router.post(
+    "/public-chat",
+    response_model=ChatResponse,
+)
+async def public_chat(
+    request: PublicChatRequest,
+    response: Response,
+) -> ChatResponse:
+    """Answer using approved public research inputs."""
+
+    if os.getenv("CARDIONEXUS_GEMINI_PUBLIC_MODE") != "1":
+        raise HTTPException(
+            status_code=503,
+            detail="Public research mode is disabled.",
+        )
+
+    history = [
+        message.model_dump()
+        for message in request.history
+    ]
+
+    inputs = [
+        request.question,
+        *(message["content"] for message in history),
+    ]
+
+    if any(
+        PUBLIC_PRIVATE_MARKERS.search(value)
+        for value in inputs
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Remove personal information or credentials "
+                "before using public research mode."
+            ),
+        )
+
+    ensure_agent_available()
+
+    async with AGENT_LOCK:
+        result = await execute_chat(
+            request.question,
+            history,
+            public_demo=True,
+        )
+
+    response.headers["Cache-Control"] = "no-store"
+
+    return result
 
 
 @router.post(
