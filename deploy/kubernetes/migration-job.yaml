@@ -1,0 +1,43 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-migration
+  namespace: cardionexus
+
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 180
+
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+
+      containers:
+        - name: migration
+          image: cardionexus-backend:k8s-local
+          imagePullPolicy: Never
+
+          command:
+            - alembic
+            - upgrade
+            - head
+
+          envFrom:
+            - configMapRef:
+                name: backend-config
+
+          env:
+            - name: CARDIONEXUS_DATABASE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: cardionexus-db
+                  key: password
+
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi

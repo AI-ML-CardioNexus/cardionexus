@@ -1,0 +1,135 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+  namespace: cardionexus
+
+spec:
+  selector:
+    app: backend
+
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  namespace: cardionexus
+
+spec:
+  replicas: 1
+
+  minReadySeconds: 10
+
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+
+  selector:
+    matchLabels:
+      app: backend
+
+  template:
+    metadata:
+      labels:
+        app: backend
+
+    spec:
+      terminationGracePeriodSeconds: 300
+      automountServiceAccountToken: false
+
+      containers:
+        - name: backend
+          image: cardionexus-backend:k8s-local
+          imagePullPolicy: Never
+
+          ports:
+            - containerPort: 8000
+
+          envFrom:
+            - configMapRef:
+                name: backend-config
+
+          env:
+            - name: CARDIONEXUS_DATABASE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: cardionexus-db
+                  key: password
+
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+
+          resources:
+            requests:
+              cpu: 250m
+              memory: 768Mi
+            limits:
+              cpu: "2"
+              memory: 3Gi
+
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "5"]
+
+          startupProbe:
+            httpGet:
+              path: /api/health
+              port: 8000
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 30
+
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 8000
+            periodSeconds: 10
+            timeoutSeconds: 5
+
+          livenessProbe:
+            tcpSocket:
+              port: 8000
+            periodSeconds: 15
+            failureThreshold: 3
+
+          volumeMounts:
+            - name: data
+              mountPath: /app/data
+              readOnly: true
+
+            - name: models
+              mountPath: /app/models
+              readOnly: true
+
+            - name: results
+              mountPath: /app/results
+              readOnly: true
+
+      volumes:
+        - name: data
+          hostPath:
+            path: /cardionexus/data
+            type: Directory
+
+        - name: models
+          hostPath:
+            path: /cardionexus/models
+            type: Directory
+
+        - name: results
+          hostPath:
+            path: /cardionexus/results
+            type: Directory
